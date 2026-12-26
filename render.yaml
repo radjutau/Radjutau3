@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: radju-tau
+    runtime: docker
+    plan: free
+    envVars:
+      - key: STATION_NAME
+        value: RADJU TAU
+      - key: STUDIO_PASSWORD
+        sync: false
