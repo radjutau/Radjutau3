@@ -5,6 +5,8 @@ on:
       - "app/**"
       - ".github/workflows/build-ipa.yml"
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     strategy:
@@ -36,3 +38,9 @@ jobs:
         with:
           name: RadjuTauStudio-ipa-${{ matrix.runner }}
           path: app/RadjuTauStudio.ipa
+      - name: Publish IPA download
+        if: matrix.runner == 'macos-26-intel'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create app-v1 app/RadjuTauStudio.ipa --title "RADJU TAU Studio app" --notes "RADJU TAU Studio iPhone app" || gh release upload app-v1 app/RadjuTauStudio.ipa --clobber
