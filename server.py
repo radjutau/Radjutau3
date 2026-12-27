@@ -154,6 +154,7 @@ Enter the password, tap GO LIVE, and speak.</p>
 <div id="msg"></div>
 <script>
 const btn=document.getElementById('btn'),msg=document.getElementById('msg');
+try{{const saved=localStorage.getItem('radjutau_pw');if(saved)document.getElementById('pw').value=saved;}}catch(e){{}}
 let ws=null,ctx=null,stream=null,node=null,buffer=[],buffered=0;
 let wantLive=false,pingTimer=null,reconnectTimer=null,wakeLock=null,retries=0;
 const TARGET=24000;
@@ -213,14 +214,14 @@ function connect(){{
   ws=new WebSocket(proto+'//'+location.host+'/live-ws?key='+encodeURIComponent(pw));
   ws.binaryType='arraybuffer';
   ws.onopen=()=>{{
-    retries=0;
+    retries=0;try{{localStorage.setItem('radjutau_pw',pw);}}catch(e){{}}
     msg.innerHTML='<b style="color:#ff5a4e">&#9679; LIVE</b> — you are on air. Keep this page open.';
     clearInterval(pingTimer);
     pingTimer=setInterval(()=>{{if(ws&&ws.readyState===1){{try{{ws.send('ping');}}catch(e){{}}}}}},20000);
   }};
   ws.onclose=(e)=>{{
     clearInterval(pingTimer);
-    if(e.code===4401){{stop(false);msg.textContent='Wrong password.';return;}}
+    if(e.code===4401){{try{{localStorage.removeItem('radjutau_pw');}}catch(err){{}}stop(false);msg.textContent='Wrong password.';return;}}
     if(e.code===4409&&retries>5){{stop(false);msg.textContent='Someone is already live.';return;}}
     if(wantLive){{
       retries++;
