@@ -1,0 +1,32 @@
+name: RadjuTauStudio
+options:
+  bundleIdPrefix: mt.radju
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  RadjuTauStudio:
+    type: application
+    platform: iOS
+    sources:
+      - RadjuTauStudio
+    info:
+      path: RadjuTauStudio/Info.plist
+      properties:
+        CFBundleDisplayName: RADJU TAU
+        UILaunchStoryboardName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSMicrophoneUsageDescription: RADJU TAU uses your microphone so you can speak live on air.
+        UIBackgroundModes:
+          - audio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: mt.radju.tau.studio
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
