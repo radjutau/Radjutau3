@@ -7,7 +7,11 @@ on:
   workflow_dispatch:
 jobs:
   build:
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26, macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
@@ -30,5 +34,5 @@ jobs:
           zip -r RadjuTauStudio.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: RadjuTauStudio-ipa
+          name: RadjuTauStudio-ipa-${{ matrix.runner }}
           path: app/RadjuTauStudio.ipa
