@@ -1,0 +1,34 @@
+name: Build RADJU TAU Studio IPA
+on:
+  push:
+    paths:
+      - "app/**"
+      - ".github/workflows/build-ipa.yml"
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: app
+        run: xcodegen generate
+      - name: Build unsigned app
+        working-directory: app
+        run: |
+          xcodebuild -project RadjuTauStudio.xcodeproj -scheme RadjuTauStudio \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package IPA
+        working-directory: app
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/RadjuTauStudio.app Payload/
+          zip -r RadjuTauStudio.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RadjuTauStudio-ipa
+          path: app/RadjuTauStudio.ipa
