@@ -155,7 +155,17 @@ Enter the password, tap GO LIVE, and speak.</p>
 <script>
 const btn=document.getElementById('btn'),msg=document.getElementById('msg');
 let ws=null,ctx=null,stream=null,node=null,buffer=[],buffered=0;
+let wantLive=false,pingTimer=null,reconnectTimer=null,wakeLock=null,retries=0;
 const TARGET=24000;
+async function keepAwake(){{
+  try{{ if('wakeLock' in navigator) wakeLock=await navigator.wakeLock.request('screen'); }}catch(e){{}}
+}}
+document.addEventListener('visibilitychange',()=>{{
+  if(wantLive&&document.visibilityState==='visible'){{
+    keepAwake(); if(ctx)ctx.resume();
+    if(!ws||ws.readyState>1) connect();
+  }}
+}});
 async function start(){{
   const pw=document.getElementById('pw').value;
   if(!pw){{msg.textContent='Enter the password first.';return;}}
@@ -165,42 +175,66 @@ async function start(){{
   }}catch(e){{msg.textContent='Microphone permission refused.';return;}}
   ctx=new (window.AudioContext||window.webkitAudioContext)();
   await ctx.resume();
+  const src=ctx.createMediaStreamSource(stream);
+  node=ctx.createScriptProcessor(4096,1,1);
+  const ratio=ctx.sampleRate/TARGET;
+  node.onaudioprocess=(e)=>{{
+    const input=e.inputBuffer.getChannelData(0);
+    let peak=0;for(let i=0;i<input.length;i++)peak=Math.max(peak,Math.abs(input[i]));
+    document.getElementById('level').style.width=Math.min(100,peak*140)+'%';
+    if(!ws||ws.readyState!==1){{buffer=[];buffered=0;return;}}
+    const outLen=Math.floor(input.length/ratio);
+    const pcm=new Int16Array(outLen);
+    for(let i=0;i<outLen;i++){{
+      const start=Math.floor(i*ratio),end=Math.max(start+1,Math.floor((i+1)*ratio));
+      let sum=0;for(let j=start;j<end&&j<input.length;j++)sum+=input[j];
+      let v=sum/(end-start);v=Math.max(-1,Math.min(1,v));
+      pcm[i]=v<0?v*32768:v*32767;
+    }}
+    buffer.push(pcm);buffered+=pcm.length;
+    if(buffered>=TARGET/4){{
+      const all=new Int16Array(buffered);let off=0;
+      for(const b of buffer){{all.set(b,off);off+=b.length;}}
+      buffer=[];buffered=0;
+      try{{ws.send(all.buffer);}}catch(err){{}}
+    }}
+  }};
+  src.connect(node);node.connect(ctx.destination);
+  wantLive=true;retries=0;
+  btn.textContent='STOP';btn.classList.add('live');
+  keepAwake();
+  connect();
+}}
+function connect(){{
+  if(!wantLive)return;
+  const pw=document.getElementById('pw').value;
   const proto=location.protocol==='https:'?'wss:':'ws:';
+  msg.textContent=retries?'Reconnecting...':'Connecting...';
   ws=new WebSocket(proto+'//'+location.host+'/live-ws?key='+encodeURIComponent(pw));
   ws.binaryType='arraybuffer';
   ws.onopen=()=>{{
-    msg.innerHTML='<b style="color:#ff5a4e">&#9679; LIVE</b> — you are on air.';
-    btn.textContent='STOP';btn.classList.add('live');
-    const src=ctx.createMediaStreamSource(stream);
-    node=ctx.createScriptProcessor(4096,1,1);
-    const ratio=ctx.sampleRate/TARGET;
-    node.onaudioprocess=(e)=>{{
-      const input=e.inputBuffer.getChannelData(0);
-      let peak=0;for(let i=0;i<input.length;i++)peak=Math.max(peak,Math.abs(input[i]));
-      document.getElementById('level').style.width=Math.min(100,peak*140)+'%';
-      const outLen=Math.floor(input.length/ratio);
-      const pcm=new Int16Array(outLen);
-      for(let i=0;i<outLen;i++){{
-        const start=Math.floor(i*ratio),end=Math.max(start+1,Math.floor((i+1)*ratio));
-        let sum=0;for(let j=start;j<end&&j<input.length;j++)sum+=input[j];
-        let v=sum/(end-start);v=Math.max(-1,Math.min(1,v));
-        pcm[i]=v<0?v*32768:v*32767;
-      }}
-      buffer.push(pcm);buffered+=pcm.length;
-      if(buffered>=TARGET/4&&ws.readyState===1){{
-        const all=new Int16Array(buffered);let off=0;
-        for(const b of buffer){{all.set(b,off);off+=b.length;}}
-        buffer=[];buffered=0;ws.send(all.buffer);
-      }}
-    }};
-    src.connect(node);node.connect(ctx.destination);
+    retries=0;
+    msg.innerHTML='<b style="color:#ff5a4e">&#9679; LIVE</b> — you are on air. Keep this page open.';
+    clearInterval(pingTimer);
+    pingTimer=setInterval(()=>{{if(ws&&ws.readyState===1){{try{{ws.send('ping');}}catch(e){{}}}}}},20000);
   }};
-  ws.onclose=(e)=>{{stop(false);
-    msg.textContent=e.code===4401?'Wrong password.':
-      e.code===4409?'Someone is already live.':'Disconnected.';}};
-  ws.onerror=()=>{{msg.textContent='Connection problem.';}};
+  ws.onclose=(e)=>{{
+    clearInterval(pingTimer);
+    if(e.code===4401){{stop(false);msg.textContent='Wrong password.';return;}}
+    if(e.code===4409&&retries>5){{stop(false);msg.textContent='Someone is already live.';return;}}
+    if(wantLive){{
+      retries++;
+      msg.textContent='Connection lost — reconnecting by itself...';
+      clearTimeout(reconnectTimer);
+      reconnectTimer=setTimeout(connect,2000);
+    }}
+  }};
+  ws.onerror=()=>{{}};
 }}
 function stop(announce=true){{
+  wantLive=false;
+  clearInterval(pingTimer);clearTimeout(reconnectTimer);
+  if(wakeLock){{try{{wakeLock.release();}}catch(e){{}} wakeLock=null;}}
   if(node){{node.disconnect();node=null;}}
   if(stream){{stream.getTracks().forEach(t=>t.stop());stream=null;}}
   if(ctx){{ctx.close();ctx=null;}}
@@ -210,7 +244,7 @@ function stop(announce=true){{
   btn.textContent='GO LIVE';btn.classList.remove('live');
   if(announce)msg.textContent='Stopped. You are off air.';
 }}
-btn.onclick=()=>{{ws?stop():start();}};
+btn.onclick=()=>{{wantLive?stop():start();}};
 </script></div></body></html>"""
 
 
@@ -412,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 if opcode == 0x9:               # ping -> pong
                     ws_send_frame(sock, 0xA, payload)
-                elif opcode in (0x1, 0x2) and payload:
+                elif opcode == 0x2 and payload:  # binary voice only; text = ping
                     encoder.stdin.write(payload)
                     encoder.stdin.flush()
         except (ConnectionError, OSError, ValueError):
