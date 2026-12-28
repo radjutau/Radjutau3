@@ -16,6 +16,8 @@ Endpoints
     /              listener page with play button
     /studio        phone page: password + GO LIVE button (microphone)
     /stream.mp3    the live MP3 stream (paste this into Zara Radio)
+    /live.mp3      Icecast source mount for BroadcastSelf (PUT/SOURCE,
+                   Basic auth user "source", studio password)
     /playlist.m3u  playlist file pointing at the stream
     /now.json      live or not, and listener count
     /health        plain "ok"
@@ -214,7 +216,8 @@ function connect(){{
   ws=new WebSocket(proto+'//'+location.host+'/live-ws?key='+encodeURIComponent(pw));
   ws.binaryType='arraybuffer';
   ws.onopen=()=>{{
-    retries=0;try{{localStorage.setItem('radjutau_pw',pw);}}catch(e){{}}
+    retries=0;
+    try{{localStorage.setItem('radjutau_pw',pw);}}catch(e){{}}
     msg.innerHTML='<b style="color:#ff5a4e">&#9679; LIVE</b> — you are on air. Keep this page open.';
     clearInterval(pingTimer);
     pingTimer=setInterval(()=>{{if(ws&&ws.readyState===1){{try{{ws.send('ping');}}catch(e){{}}}}}},20000);
@@ -364,8 +367,99 @@ class Handler(BaseHTTPRequestHandler):
             self._stream()
         elif path == "/live-ws":
             self._live_ws(parsed)
+        elif path == "/admin/metadata":
+            # Icecast metadata update from BroadcastSelf; accept and ignore.
+            if self._source_authorised():
+                self._send(200, "OK\n", "text/plain")
+            else:
+                self._send(401, "Unauthorized\n", "text/plain")
         else:
             self._send(404, "Not found\n", "text/plain")
+
+    # ------------------------------------------- BroadcastSelf (Icecast)
+    def _source_authorised(self):
+        header = self.headers.get("Authorization", "")
+        if not header.lower().startswith("basic "):
+            return False
+        try:
+            decoded = base64.b64decode(header[6:]).decode()
+        except (ValueError, UnicodeDecodeError):
+            return False
+        user, _, password = decoded.partition(":")
+        return user == "source" and hmac.compare_digest(password, PASSWORD)
+
+    def do_PUT(self):
+        self._icecast_source()
+
+    def do_SOURCE(self):
+        self._icecast_source()
+
+    def _icecast_source(self):
+        global live
+        path = urlparse(self.path).path
+        if path not in ("/live.mp3", "/live", "/source"):
+            self._send(404, "Not found\n", "text/plain")
+            return
+        if not self._source_authorised():
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="RADJU TAU"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        with live_lock:
+            if live:
+                self._send(403, "Mountpoint in use\n", "text/plain")
+                return
+            live = True
+        print("LIVE: BroadcastSelf source connected", flush=True)
+        # Icecast answers the source handshake with 200, then the source
+        # pushes MP3 frames on the same connection until it disconnects.
+        self.send_response(200, "OK")
+        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.flush()
+        self.close_connection = True
+        try:
+            if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+                self._read_chunked()
+            else:
+                self._read_raw()
+        except (ConnectionError, OSError, ValueError):
+            pass
+        finally:
+            with live_lock:
+                live = False
+            print("LIVE: BroadcastSelf source disconnected", flush=True)
+
+    def _read_chunked(self):
+        while True:
+            line = self.rfile.readline(64)
+            if not line:
+                return
+            try:
+                size = int(line.split(b";")[0].strip(), 16)
+            except ValueError:
+                return
+            if size == 0:
+                return
+            remaining = size
+            while remaining > 0:
+                data = self.rfile.read(min(4096, remaining))
+                if not data:
+                    return
+                broadcast(data)
+                remaining -= len(data)
+            self.rfile.readline(64)  # trailing CRLF after each chunk
+
+    def _read_raw(self):
+        self.connection.settimeout(30)
+        while True:
+            data = self.rfile.read1(4096) if hasattr(self.rfile, "read1") \
+                else self.rfile.read(4096)
+            if not data:
+                return
+            broadcast(data)
 
     # ------------------------------------------------------------ listener
     def _stream(self):
